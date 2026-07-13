@@ -1,0 +1,101 @@
+; ── STEP 1: LOAD INPUTS ──────────────────
+00: 81F0    LOAD R1, F0        ; float A
+01: 82F1    LOAD R2, F1        ; float B
+
+; ── STEP 2: EXTRACT ──────────────────────
+; Signs
+02: 8FF8    LOAD RF, F8        ; RF = 8000
+03: 331F    AND  R3, R1, RF    ; R3 = signA
+04: 342F    AND  R4, R2, RF    ; R4 = signB
+; Exponents
+05: 8FF9    LOAD RF, F9        ; RF = 7C00
+06: 351F    AND  R5, R1, RF    ; R5 = expA field
+07: 362F    AND  R6, R2, RF    ; R6 = expB field
+08: 8FFC    LOAD RF, FC        ; RF = 000A (10)
+09: 655F    SHR  R5, R5, RF    ; R5 = expA value
+0A: 666F    SHR  R6, R6, RF    ; R6 = expB value
+; Mantissas
+0B: 8FFA    LOAD RF, FA        ; RF = 03FF
+0C: 371F    AND  R7, R1, RF    ; R7 = mantA raw
+0D: 382F    AND  R8, R2, RF    ; R8 = mantB raw
+0E: 8FFB    LOAD RF, FB        ; RF = 0400
+0F: 177F    ADD  R7, R7, RF    ; R7 = 1.mantA
+10: 188F    ADD  R8, R8, RF    ; R8 = 1.mantB
+
+; ── STEP 3: ALIGN ────────────────────────
+11: 2956    SUB  R9, R5, R6    ; R9 = expA - expB
+12: C91D    BRZ  R9, 1D        ; equal → 1D
+13: D918    BRP  R9, 18        ; A bigger → 18
+; B bigger:
+14: 2909    SUB  R9, R0, R9    ; R9 = abs(diff)
+15: 6779    SHR  R7, R7, R9    ; align A right
+16: 1B60    ADD  RB, R6, R0    ; RB = expB
+17: C01E    BRZ  R0, 1E        ; → add/sub section
+; A bigger:
+18: 1B50    ADD  RB, R5, R0    ; RB = expA
+19: 6889    SHR  R8, R8, R9    ; align B right
+1A: C01E    BRZ  R0, 1E        ; → add/sub section
+1B: 0000    (dead)
+1C: 0000    (dead)
+; Equal:
+1D: 1B50    ADD  RB, R5, R0    ; RB = expA = expB
+; fall through to 1E
+
+; ── STEP 3 cont: ADD OR SUBTRACT (magnitude-aware) ──
+1E: 2934    SUB  R9, R3, R4    ; R9 = signA - signB
+1F: C928    BRZ  R9, 28        ; same sign → 28
+; Different signs → compare magnitudes:
+20: 2978    SUB  R9, R7, R8    ; R9 = mantA - mantB
+21: D925    BRP  R9, 25        ; mantA > mantB → A wins (25)
+; B wins (mantB >= mantA):
+22: 2C87    SUB  RC, R8, R7    ; RC = mantB - mantA
+23: 1A40    ADD  RA, R4, R0    ; RA = signB
+24: C02B    BRZ  R0, 2B        ; → normalize
+; A wins:
+25: 1C90    ADD  RC, R9, R0    ; RC = mantA - mantB (already in R9)
+26: 1A30    ADD  RA, R3, R0    ; RA = signA
+27: C02B    BRZ  R0, 2B        ; → normalize
+; Same sign → add:
+28: 1C78    ADD  RC, R7, R8    ; RC = mantA + mantB
+29: 1A30    ADD  RA, R3, R0    ; RA = signA
+2A: C02B    BRZ  R0, 2B        ; → normalize
+
+; ── STEP 4: NORMALIZE ────────────────────
+; Check overflow (bit 11 set?)
+2B: 8FFE    LOAD RF, FE        ; RF = 0800
+2C: 3DCF    AND  RD, RC, RF    ; RD = bit 11 of RC
+2D: CD31    BRZ  RD, 31        ; no overflow → 31
+; Overflow fix: shift right, exp++
+2E: 8FFD    LOAD RF, FD        ; RF = 0001
+2F: 6CCF    SHR  RC, RC, RF    ; RC >>= 1
+30: 1BBF    ADD  RB, RB, RF    ; RB++
+; Normalize loop: shift left until bit 10 = 1
+31: 8FFB    LOAD RF, FB        ; RF = 0400 (bit 10)
+32: 3DCF    AND  RD, RC, RF    ; RD = bit 10 of RC
+33: DD38    BRP  RD, 38        ; bit 10 = 1 → done
+34: 8FFD    LOAD RF, FD        ; RF = 0001
+35: 5CCF    SHL  RC, RC, RF    ; RC <<= 1
+36: 2BBF    SUB  RB, RB, RF    ; RB--
+37: C031    BRZ  R0, 31        ; loop
+
+; ── STEP 5: PACK ─────────────────────────
+38: 8FFA    LOAD RF, FA        ; RF = 03FF
+39: 3CCF    AND  RC, RC, RF    ; strip implicit 1
+3A: 8FFC    LOAD RF, FC        ; RF = 000A (10)
+3B: 5BBF    SHL  RB, RB, RF    ; shift exp to bits 14:10
+3C: 1EBC    ADD  RE, RB, RC    ; RE = exp | mant
+3D: 1EEA    ADD  RE, RE, RA    ; RE |= sign
+3E: 9EF2    STORE RE, F2       ; save result
+3F: 0000    HALT
+
+; ── MEMORY / CONSTANTS ───────────────────
+F0: (float A)
+F1: (float B)
+F2: (result output)
+F8: 8000    ; sign mask
+F9: 7C00    ; exponent field mask
+FA: 03FF    ; mantissa mask
+FB: 0400    ; implicit-bit / bit-10 test mask
+FC: 000A    ; constant 10
+FD: 0001    ; constant 1
+FE: 0800    ; bit-11 overflow mask
